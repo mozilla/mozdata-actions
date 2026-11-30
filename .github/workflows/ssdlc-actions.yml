@@ -14,4 +14,4 @@ jobs:
       security-events: write # required for uploading code scanning alerts
     # v1.3 runs a zizmor without lockfile support and has no lockfile of its own, so this pins
     # an untagged commit from main. Move to the next release tag once there is one.
-    uses: mozilla/ssdlc-actions/.github/workflows/code-security-analysis-public-repo.yml@e9f3e1160146ff2bad75433503e410d71835de80
+    uses: mozilla/ssdlc-actions/.github/workflows/code-security-analysis-public-repo.yml@8349e1f049837759d6a5f709c459b5f2efa6a403
