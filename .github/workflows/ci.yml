@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  # Weekly, so a locked action whose tag moved or disappeared upstream shows up without a PR
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions: {}
+
+jobs:
+  # SSDLC Actions runs zizmor too, but on public repositories it only uploads results to code
+  # scanning and never fails, and it doesn't scan examples/. This job fails on findings, with
+  # zizmor's default thresholds, and also checks the example caller that other repos copy.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" actionlint
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # actionlint skips shellcheck silently when it isn't installed
+      - name: Check shellcheck is installed
+        run: shellcheck --version
+
+      - name: actionlint
+        env:
+          # The GraphQL queries put $variables in single quotes on purpose (SC2016).
+          # SC2129 is a style suggestion.
+          SHELLCHECK_OPTS: --exclude=SC2016,SC2129
+        run: |
+          set -euo pipefail
+          actionlint .github/workflows/*.yml
+          # Point the example at the local workflow, so its inputs and secrets are checked
+          sed -E 's#uses: mozilla/mozdata-actions/(\.github/workflows/[^@]+)@.*#uses: ./\1#' \
+            examples/claude-review.yml \
+            | actionlint -stdin-filename examples/claude-review.yml -
+
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pipx run zizmor==1.33.1 --strict-collection --format github .
+          # Fill in the example's placeholder pin, so zizmor checks the rest of the file.
+          # Online audits would flag the PR's merge commit as not being on a branch.
+          sed "s/<commit-sha>/$(git rev-parse HEAD)/" examples/claude-review.yml \
+            | pipx run zizmor==1.33.1 --no-online-audits --format github -
+
+      # claude-review.yml only runs in other repositories, so a stale lockfile entry for it
+      # would otherwise fail there, after a release, instead of here
+      - name: Check the actions lockfile is up to date
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh extension install github/gh-actions-lock --pin v0.5.1
+          gh actions-lock --verify

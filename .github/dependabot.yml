@@ -5,6 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week before picking up a new release
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ["*"]

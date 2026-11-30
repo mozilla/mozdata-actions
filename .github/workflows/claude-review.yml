@@ -60,6 +60,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           ACTOR: ${{ github.actor }}
+          # Empty for issue_comment events, which don't include the PR
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
           echo "pr-number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
@@ -74,29 +76,33 @@ jobs:
                 printf '%s\n' "$out"
                 return 0
               fi
-              sleep $((attempt * 5))
+              if (( attempt < 3 )); then
+                sleep $((attempt * 5))
+              fi
             done
             return 1
           }
 
           case "$EVENT_NAME" in
             pull_request)
-              # PRs from other repositories are filtered out by the job condition
+              HEAD_REPO=$PR_HEAD_REPO
               ;;
             issue_comment)
-              # issue_comment runs get secrets even on fork PRs, so look the PR up
               HEAD_REPO=$(api "repos/$REPO/pulls/$PR_NUMBER" '.head.repo.full_name // ""') \
                 || { echo "::error::Could not look up PR #$PR_NUMBER."; exit 1; }
-              if [[ "$HEAD_REPO" != "$REPO" ]]; then
-                echo "PR #$PR_NUMBER comes from '$HEAD_REPO', not $REPO. Skipping the review."
-                exit 0
-              fi
               ;;
             *)
               echo "Unexpected event '$EVENT_NAME'. Skipping the review."
               exit 0
               ;;
           esac
+
+          # The job condition already skips pull_request events from other repositories. This
+          # check is the one that matters for issue_comment, which gets secrets even on fork PRs.
+          if [[ "$HEAD_REPO" != "$REPO" ]]; then
+            echo "PR #$PR_NUMBER comes from '$HEAD_REPO', not $REPO. Skipping the review."
+            exit 0
+          fi
 
           # claude-code-action rejects users without write access too, but only after this
           # run has collapsed the previous review
@@ -129,7 +135,7 @@ jobs:
         If the repository has an AGENTS.md at its root, read it for conventions before reviewing.
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           # issue_comment defaults to the default branch, so check out the PR head instead
           ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', needs.gate.outputs.pr-number) || github.ref }}
@@ -205,10 +211,7 @@ jobs:
       - name: Run Claude Code Review
         # Typical reviews take a few minutes. Without this, a hang runs until the 6-hour job limit.
         timeout-minutes: 20
-        # Mozilla org allowlist permits either "anthropics/claude-code-action@v1" (mutable tag)
-        # or a specific older SHA (73367208d0bc0c529b8b3fb223cbd4a8f63586e4, between v1.0.66 and v1.0.67).
-        # Using @v1 to stay current.
-        uses: anthropics/claude-code-action@v1 # zizmor: ignore[unpinned-uses]
+        uses: anthropics/claude-code-action@v1.0.290
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Pass GITHUB_TOKEN explicitly so the action doesn't try to mint an OIDC token
