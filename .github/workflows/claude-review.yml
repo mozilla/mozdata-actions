@@ -211,7 +211,7 @@ jobs:
       - name: Run Claude Code Review
         # Typical reviews take a few minutes. Without this, a hang runs until the 6-hour job limit.
         timeout-minutes: 20
-        uses: anthropics/claude-code-action@v1.0.290
+        uses: anthropics/claude-code-action@v1.0.292
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Pass GITHUB_TOKEN explicitly so the action doesn't try to mint an OIDC token
